@@ -26,3 +26,6 @@ coverage/
 # local tooling
 *.sqlite3
 
+.pytest_cache/
+# downloaded model weights
+/apps/api/models/
