@@ -29,3 +29,4 @@ coverage/
 .pytest_cache/
 # downloaded model weights
 /apps/api/models/
+/manga-image-translator/
