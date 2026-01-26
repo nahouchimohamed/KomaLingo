@@ -36,3 +36,20 @@ class OcrConfig(BaseModel):
     min_text_length: int = 0
     ignore_bubble: int = 0
     prob: float | None = None
+
+class Translator(str, Enum):
+    deepl = "deepl"
+    groq = "groq"
+    chatgpt = "chatgpt"
+    custom_openai = "custom_openai"
+    deepseek = "deepseek"
+    gemini = "gemini"
+    none = "none"
+    original = "original"
+
+
+class TranslatorConfig(BaseModel):
+    translator: Translator = Translator.deepl
+    target_lang: str = "ENG"
+    no_text_lang_skip: bool = False
+    gpt_config: str | None = None
