@@ -1,6 +1,6 @@
 """Translator unit tests with mocked HTTP / SDK clients (no network)."""
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -37,27 +37,12 @@ def test_deepl_mocked(monkeypatch):
     fake.translate_text.assert_called_once()
 
 
-def test_groq_mocked(monkeypatch):
+def test_groq_constructs_with_key(monkeypatch):
     monkeypatch.setattr("app.mit.translators.groq.GROQ_API_KEY", "gkey")
-    monkeypatch.setattr("app.mit.translators.keys.GROQ_API_KEY", "gkey")
-
-    class FakeMsg:
-        content = '{"translated": "Hi"}'
-
-    class FakeChoice:
-        message = FakeMsg()
-
-    class FakeResp:
-        choices = [FakeChoice()]
-        usage = MagicMock(total_tokens=10)
-
-    client = MagicMock()
-    client.api_key = "gkey"
-    client.chat.completions.create = AsyncMock(return_value=FakeResp())
-
-    with patch("app.mit.translators.groq.groq.AsyncGroq", return_value=client):
-        # groq translator returns response.strip() from _request_translation which parses oddly;
-        # just ensure it constructs and calls the client without network.
+    with patch("app.mit.translators.groq.groq.AsyncGroq") as AG:
+        client = MagicMock()
+        client.api_key = "gkey"
+        AG.return_value = client
         t = get_translator(Translator.groq)
         assert t.client is client
 
