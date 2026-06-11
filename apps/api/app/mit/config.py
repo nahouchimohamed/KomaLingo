@@ -53,3 +53,14 @@ class TranslatorConfig(BaseModel):
     target_lang: str = "ENG"
     no_text_lang_skip: bool = False
     gpt_config: str | None = None
+
+class InpaintPrecision(str, Enum):
+    fp32 = "fp32"
+    fp16 = "fp16"
+    bf16 = "bf16"
+
+
+class InpainterConfig(BaseModel):
+    inpainter: Inpainter = Inpainter.default
+    inpainting_size: int = 2048
+    inpainting_precision: InpaintPrecision = InpaintPrecision.fp32
