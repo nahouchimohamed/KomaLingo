@@ -8,9 +8,13 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     gemini_api_key: str = ""
-    translate_provider: str = "google"  # free default; mymemory | gemini | libre also supported
-    ocr_provider: str = "paddle"
-    inpaint_provider: str = "cv2"  # cv2 | fill | lama
+    deepl_auth_key: str = ""
+    groq_api_key: str = ""
+    openai_api_key: str = ""
+    deepseek_api_key: str = ""
+    translate_provider: str = "google"  # google | mymemory | gemini | libre | mit:deepl | mit:groq | ...
+    ocr_provider: str = "paddle"  # paddle | mit | stub
+    inpaint_provider: str = "cv2"  # cv2 | fill | lama | mit | mit:aot | mit:lama_large
     ocr_max_side: int = 1600  # used by preprocessing
     redis_url: str = "redis://localhost:6379/0"
     data_dir: str = "./data"
@@ -33,6 +37,11 @@ class Settings(BaseSettings):
     translation_cache_ttl: int = 86400
     output_jpeg_quality: int = 92
     typeset_padding: int = 4
+    mit_model_dir: str = "/app/models"
+    mit_device: str = "cpu"
+    mit_detection_size: int = 2048
+    mit_inpainting_size: int = 1024
+    mit_translator: str = "original"  # used when translate_provider=mit
 
     @property
     def uploads_dir(self) -> Path:

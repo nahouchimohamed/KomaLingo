@@ -26,6 +26,11 @@ def detect_text_regions(
     source_lang: str = "auto",
     api_key: str | None = None,
 ) -> list[TextRegion]:
+    if get_settings().ocr_provider.lower() == "mit":
+        from app.pipeline.mit_detect import detect_text_regions_mit
+
+        return detect_text_regions_mit(image_path, source_lang=source_lang)
+
     ocr = get_ocr_provider()
     raw = filter_regions(ocr.extract(image_path, source_lang=source_lang))
     regions = filter_white_bubble_regions(image_path, raw)
