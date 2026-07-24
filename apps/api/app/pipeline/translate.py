@@ -207,6 +207,14 @@ def get_translate_provider(override: str | None = None, api_key: str | None = No
     provider = (override or settings.translate_provider).lower()
     key = api_key if api_key is not None else settings.gemini_api_key
 
+    if provider == "mit" or provider.startswith("mit:"):
+        from app.pipeline.mit_translate import MitTranslateProvider
+
+        backend = provider.split(":", 1)[1] if ":" in provider else settings.mit_translator
+        primary = MitTranslateProvider(backend)
+        # Prefer free Google as failover so a missing MIT API key does not kill the job.
+        return with_google_failover(primary, GoogleFreeTranslateProvider())
+
     if provider == "gemini":
         if key:
             return GeminiTranslateProvider(key)
