@@ -118,6 +118,13 @@ class LamaInpaintProvider(InpaintProvider):
 def get_inpaint_provider() -> InpaintProvider:
     settings = get_settings()
     provider = settings.inpaint_provider.lower()
+    if provider in ("mit", "mit:aot", "aot") or provider.startswith("mit:"):
+        from app.pipeline.mit_inpaint import MitInpaintProvider
+
+        backend = "default"
+        if "lama" in provider:
+            backend = "lama_large"
+        return MitInpaintProvider(backend, device=settings.mit_device, inpainting_size=settings.mit_inpainting_size)
     if provider == "lama":
         return LamaInpaintProvider()
     if provider == "fill":  # legacy solid fill
