@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from redis import Redis
-from rq import Worker
+from rq import SimpleWorker
 
 from app.config import get_settings
 from app.db import init_db
@@ -15,7 +16,26 @@ logger = logging.getLogger(__name__)
 
 
 def _warm_models() -> None:
-    """Load OCR weights at boot so the first page is not a multi-minute cold start."""
+    """Load OCR / MIT weights at boot so the first page is not a multi-minute cold start."""
+    settings = get_settings()
+    if settings.mit_model_dir:
+        os.environ.setdefault("MIT_MODEL_DIR", settings.mit_model_dir)
+
+    if settings.ocr_provider.lower() == "mit":
+        try:
+            from app.mit.config import Detector, Ocr
+            from app.mit import detection as mit_det
+            from app.mit import ocr as mit_ocr
+            import asyncio
+
+            logger.info("Warming MIT detection + OCR...")
+            asyncio.run(mit_det.prepare(Detector.default))
+            asyncio.run(mit_ocr.prepare(Ocr.ocr48px, device=settings.mit_device))
+            logger.info("MIT vision models ready")
+        except Exception:
+            logger.exception("MIT warm-up failed; first job may download models")
+        return
+
     try:
         from app.pipeline.ocr import PaddleOcrProvider, get_ocr_provider
 
@@ -33,11 +53,12 @@ def main() -> None:
     _warm_models()
     settings = get_settings()
     redis_conn = Redis.from_url(settings.redis_url)
-    worker = Worker([settings.queue_name], connection=redis_conn)
+    # SimpleWorker keeps the process (and loaded torch models) alive between jobs.
+    worker = SimpleWorker([settings.queue_name], connection=redis_conn)
     worker.work(with_scheduler=False)
 
 
 if __name__ == "__main__":
     main()
 
-# OCR engines stay warm for the life of the worker process.
+# Vision engines stay warm for the life of the worker process.
