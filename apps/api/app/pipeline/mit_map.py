@@ -30,7 +30,8 @@ def textblock_to_region(block, *, language: str = "ja") -> TextRegion:
         x1, y1, x2, y2 = aabb_from_pts(block.pts)
     text = (getattr(block, "text", None) or "").strip()
     conf = float(getattr(block, "prob", None) or getattr(block, "confidence", 1.0) or 1.0)
-    return TextRegion(text=text, bbox=(x1, y1, x2, y2), confidence=conf, language=language)
+    poly = region_polygon(block)
+    return TextRegion(text=text, bbox=(x1, y1, x2, y2), confidence=conf, language=language, polygon=poly)
 
 
 def blocks_to_regions(blocks: Sequence, *, language: str = "ja", min_area: int = 0) -> list[TextRegion]:

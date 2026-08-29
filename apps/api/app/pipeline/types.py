@@ -8,6 +8,7 @@ class TextRegion:
     confidence: float = 1.0
     translation: str = ""
     language: str = "unknown"
+    polygon: list[list[int]] | None = None  # optional MIT quad, editor still uses bbox
 
 
 @dataclass

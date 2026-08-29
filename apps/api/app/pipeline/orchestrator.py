@@ -55,7 +55,7 @@ def _load_regions_sidecar(image_path: Path, output_path: Path) -> list[TextRegio
                 regions.append(
                     TextRegion(
                         text=item.get("text", ""),
-                        bbox=tuple(item.get("bbox", [0, 0, 0, 0])),
+                        bbox=tuple(int(round(float(v))) for v in item.get("bbox", [0, 0, 0, 0])),
                         confidence=float(item.get("confidence", 1.0)),
                         translation=item.get("translation", ""),
                         language=item.get("language", "unknown"),
