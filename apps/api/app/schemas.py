@@ -85,3 +85,5 @@ class HealthResponse(BaseModel):
     redis_ok: bool = True
     queue_depth: int = 0
     database_ok: bool = True
+    mit_models_mounted: bool = False
+    mit_models_ready: bool = False
