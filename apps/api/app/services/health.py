@@ -23,6 +23,10 @@ def probe_health() -> dict:
     except Exception:
         database_ok = False
     status = "ok" if redis_ok and database_ok else "degraded"
+    from pathlib import Path
+
+    mit_dir = Path(settings.mit_model_dir)
+    mit_ready = (mit_dir / "detection").exists() or (mit_dir / "ocr").exists()
     return {
         "status": status,
         "translate_provider": settings.translate_provider,
@@ -31,4 +35,6 @@ def probe_health() -> dict:
         "redis_ok": redis_ok,
         "queue_depth": queue_depth,
         "database_ok": database_ok,
+        "mit_models_mounted": mit_dir.exists(),
+        "mit_models_ready": mit_ready,
     }

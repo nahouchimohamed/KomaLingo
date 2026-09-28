@@ -10,6 +10,14 @@ class RegionStatus(BaseModel):
     bbox: list[int]
     confidence: float = 1.0
     language: str = "unknown"
+    polygon: list[list[int]] | None = None
+
+    @field_validator("bbox", mode="before")
+    @classmethod
+    def _round_bbox(cls, v):
+        if not v:
+            return [0, 0, 0, 0]
+        return [int(round(float(x))) for x in v]
 
 
 class PageStatus(BaseModel):

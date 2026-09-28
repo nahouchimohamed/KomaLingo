@@ -23,16 +23,20 @@ VALID_MODES = frozenset({"full", "strip", "translate_only", "ocr_only", "typeset
 
 
 def _regions_payload(regions: list[TextRegion]) -> list[dict]:
-    return [
-        {
+    out = []
+    for region in regions:
+        item = {
             "text": region.text,
             "translation": region.translation,
-            "bbox": list(region.bbox),
+            "bbox": [int(round(v)) for v in region.bbox],
             "confidence": region.confidence,
             "language": region.language,
         }
-        for region in regions
-    ]
+        poly = getattr(region, "polygon", None)
+        if poly:
+            item["polygon"] = poly
+        out.append(item)
+    return out
 
 
 def _write_regions_sidecar(output_path: Path, regions: list[TextRegion], mode: str) -> None:
@@ -59,6 +63,7 @@ def _load_regions_sidecar(image_path: Path, output_path: Path) -> list[TextRegio
                         confidence=float(item.get("confidence", 1.0)),
                         translation=item.get("translation", ""),
                         language=item.get("language", "unknown"),
+                        polygon=item.get("polygon"),
                     )
                 )
             return regions
