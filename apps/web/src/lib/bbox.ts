@@ -9,7 +9,8 @@ export function clampBox(box: number[], width: number, height: number): number[]
   // Keep a usable minimum so boxes don't collapse while resizing.
   if (x2 - x1 < 8) x2 = Math.min(width, x1 + 8);
   if (y2 - y1 < 8) y2 = Math.min(height, y1 + 8);
-  return [x1, y1, x2, y2];
+  // API RegionStatus.bbox is list[int] — fractional drag coords used to 422.
+  return [x1, y1, x2, y2].map((n) => Math.round(n));
 }
 
 export function regionArea(bbox: number[]): number {
