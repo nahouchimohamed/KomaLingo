@@ -233,9 +233,16 @@ export function UploadPanel({ onSubmit, busy }: Props) {
               onChange={(e) => setTranslateProvider(e.target.value)}
               className="w-full rounded-xl border border-[var(--line)] bg-white/80 px-3 py-2.5 outline-none ring-[var(--accent)] focus:ring-2"
             >
-              <option value="google">Free Google translate (default)</option>
-              <option value="mymemory">Free MyMemory</option>
+              <option value="google">Free Google translate</option>
+              <option value="mymemory">MyMemory</option>
               <option value="gemini">Gemini (API key)</option>
+              <option value="mit:original">MIT passthrough (no API)</option>
+              <option value="mit:deepl">MIT DeepL</option>
+              <option value="mit:groq">MIT Groq</option>
+              <option value="mit:chatgpt">MIT ChatGPT</option>
+              <option value="mit:gemini">MIT Gemini</option>
+              <option value="mit:deepseek">MIT DeepSeek</option>
+              <option value="mit:custom_openai">MIT OpenAI-compatible</option>
             </select>
           </label>
           <label className="block text-sm">
