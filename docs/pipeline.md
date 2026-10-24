@@ -1,26 +1,22 @@
-# Pipeline overview
+# Pipeline
 
-KomaLingo runs a modular page pipeline:
+KomaLingo runs page jobs through five modes: `full`, `strip`, `translate_only`,
+`ocr_only`, and `typeset_from_json`. The web editor can move translation boxes
+after a run; those AABB boxes are what typesetting uses.
 
-1. OCR (Paddle) with downscaled input
-2. Bubble merge
-3. Translate (Google free by default, optional Gemini)
-4. Inpaint (OpenCV TELEA)
-5. Typeset English back into bubbles
+## Providers
 
-Free defaults need no keys. Gemini is optional for cleaner dialogue phrasing.
+| Stage | Setting | Options |
+| --- | --- | --- |
+| Detect / OCR | `OCR_PROVIDER` | `paddle` (legacy), `mit` (DBNet + 48px OCR) |
+| Translate | `TRANSLATE_PROVIDER` | `google`, `mymemory`, `gemini`, `libre`, or `mit:<backend>` |
+| Inpaint | `INPAINT_PROVIDER` | `cv2`, `fill`, `lama`, `mit` / `mit:aot` / `mit:lama_large` |
 
-Pages unlock in the UI as soon as each one finishes — no need to wait for the ZIP.
+MIT backends live under `apps/api/app/mit/` (GPL-3.0, see `NOTICE.md`). Model
+weights download into `MIT_MODEL_DIR` (compose volume `mit_models`).
 
-Design inspiration: zyddnys/manga-image-translator (separate implementation).
+MIT translator backends: `original`, `deepl`, `groq`, `chatgpt`, `gemini`,
+`deepseek`, `custom_openai`.
 
-## Timing tips
-
-- Warm the worker once so JP/KR OCR packs are cached.
-- Parallel Google translate helps pages with many bubbles.
-- Tall manhwa pages are still processed as whole images.
-
-## Empty results
-
-If a page comes back unchanged, OCR likely found no text above the confidence floor.
-Try a sharper scan or set source language explicitly to Japanese or Korean.
+The API process stays torch-free at import time; the worker loads MIT lazily
+and keeps models warm via RQ `SimpleWorker`.
