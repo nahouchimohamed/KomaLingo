@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     deepseek_api_key: str = ""
     translate_provider: str = "google"  # google | mymemory | gemini | libre | mit:deepl | mit:groq | ...
-    ocr_provider: str = "paddle"  # paddle | mit | stub
+    ocr_provider: str = "mit"  # paddle | mit | stub
     inpaint_provider: str = "cv2"  # cv2 | fill | lama | mit | mit:aot | mit:lama_large
     ocr_max_side: int = 1600  # used by preprocessing
     redis_url: str = "redis://localhost:6379/0"

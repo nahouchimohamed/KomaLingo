@@ -18,7 +18,7 @@ services:
       - DATA_DIR=/app/data
       - DATABASE_URL=sqlite:////app/data/komalingo.db
       - MIT_MODEL_DIR=/app/models
-      - OCR_PROVIDER=paddle
+      - OCR_PROVIDER=mit
       - TRANSLATE_PROVIDER=google
       - INPAINT_PROVIDER=cv2
     volumes:
@@ -40,7 +40,7 @@ services:
       - DATA_DIR=/app/data
       - DATABASE_URL=sqlite:////app/data/komalingo.db
       - MIT_MODEL_DIR=/app/models
-      - OCR_PROVIDER=paddle
+      - OCR_PROVIDER=mit
       - TRANSLATE_PROVIDER=google  # free default
       - INPAINT_PROVIDER=cv2  # local cleanup
       - MIT_DEVICE=cpu
