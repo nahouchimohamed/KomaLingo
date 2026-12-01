@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { MODE_COPY, ProcessingMode, UploadOptions } from "@/lib/uploadOptions";
 import { FileList } from "@/components/FileList";
+import { GlossaryPreview } from "@/components/GlossaryPreview";
 
 export type { UploadOptions, ProcessingMode };
 

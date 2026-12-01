@@ -9,6 +9,7 @@ import {
   partialDownloadUrl,
   reprocessPage,
   retryChapter,
+  savePageRegions,
 } from "@/lib/api";
 import { CompareSlider } from "@/components/CompareSlider";
 import { ProgressRing } from "@/components/ProgressRing";
@@ -17,7 +18,10 @@ import { Toast } from "@/components/Toast";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { ScrollReader } from "@/components/ScrollReader";
 import { RegionEditor } from "@/components/RegionEditor";
+import { RegionOverlay } from "@/components/RegionOverlay";
+import { PageImageEditor } from "@/components/PageImageEditor";
 import { downloadText, regionsToCsv, regionsToTxt } from "@/lib/exportScript";
+import { dropTinyRegions } from "@/lib/bbox";
 import { SOURCE_LABELS, TARGET_LABELS, langLabel } from "@/lib/langs";
 
 type Props = {
@@ -34,9 +38,9 @@ function modeLabel(mode: string): string {
 }
 
 function doneLabel(mode: string): string {
-  if (mode === "strip") return "Text stripped — click to view";
+  if (mode === "strip") return "Text cleared — open to edit / paste text";
   if (mode === "translate_only" || mode === "ocr_only") return "Ready — click for text";
-  return "Translated — click to view";
+  return "Translated — click to view or edit";
 }
 
 function stageLabel(page: PageStatus, job: ChapterStatus): string {
@@ -64,6 +68,9 @@ export function JobProgress({ job, onReset }: Props) {
   const [zoom, setZoom] = useState(1);
   const [scrollMode, setScrollMode] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [previewOverrides, setPreviewOverrides] = useState<Record<number, string>>({});
+  const [activeRegion, setActiveRegion] = useState<number | null>(null);
 
   const hint = useMemo(() => {
     if (job.status === "completed") return "All pages ready.";
@@ -77,8 +84,10 @@ export function JobProgress({ job, onReset }: Props) {
   useEffect(() => {
     if (!viewer) {
       setRegions(null);
+      setActiveRegion(null);
       return;
     }
+    setActiveRegion(null);
     const page = job.pages[viewer.pageIndex];
     if (!page?.regions_url) {
       setRegions([]);
@@ -88,7 +97,8 @@ export function JobProgress({ job, onReset }: Props) {
     setRegionsLoading(true);
     getPageRegions(job.job_id, viewer.pageIndex)
       .then((payload: PageRegions) => {
-        if (!cancelled) setRegions(payload.regions);
+        // Drop tiny leftover OCR flecks (small black boxes) up front.
+        if (!cancelled) setRegions(dropTinyRegions(payload.regions));
       })
       .catch(() => {
         if (!cancelled) setRegions([]);
@@ -103,24 +113,33 @@ export function JobProgress({ job, onReset }: Props) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (!viewer) return;
+      if (!viewer || editing) return;
       if (e.key === "Escape") setViewer(null);
+      if ((e.key === "Delete" || e.key === "Backspace") && activeRegion != null && regions?.length) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "TEXTAREA" || tag === "INPUT") return;
+        e.preventDefault();
+        const next = regions.filter((_, i) => i !== activeRegion);
+        setRegions(next);
+        setActiveRegion(next.length ? Math.min(activeRegion, next.length - 1) : null);
+        return;
+      }
       if (e.key === "ArrowRight") {
         const next = Math.min(job.pages.length - 1, viewer.pageIndex + 1);
         const page = job.pages[next];
-        const src = page.preview_url || page.original_url;
+        const src = previewOverrides[next] || page.preview_url || page.original_url;
         if (src) setViewer({ src, title: page.filename, pageIndex: next });
       }
       if (e.key === "ArrowLeft") {
         const next = Math.max(0, viewer.pageIndex - 1);
         const page = job.pages[next];
-        const src = page.preview_url || page.original_url;
+        const src = previewOverrides[next] || page.preview_url || page.original_url;
         if (src) setViewer({ src, title: page.filename, pageIndex: next });
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [viewer, job.pages]);
+  }, [viewer, job.pages, editing, activeRegion, regions, previewOverrides]);
 
   return (
     <section className="rise soft-panel space-y-6 rounded-3xl p-5 sm:p-6">
@@ -245,13 +264,16 @@ export function JobProgress({ job, onReset }: Props) {
       {scrollMode ? (
         <ScrollReader
           images={job.pages
-            .filter((p) => p.preview_url || p.original_url)
-            .map((p) => ({ src: (p.preview_url || p.original_url)!, title: p.filename }))}
+            .filter((p) => previewOverrides[p.index] || p.preview_url || p.original_url)
+            .map((p) => ({
+              src: (previewOverrides[p.index] || p.preview_url || p.original_url)!,
+              title: p.filename,
+            }))}
         />
       ) : (
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {job.pages.map((page) => {
-          const imageSrc = page.preview_url || page.original_url;
+          const imageSrc = previewOverrides[page.index] || page.preview_url || page.original_url;
           const canOpen = Boolean(imageSrc);
           return (
             <article
@@ -270,7 +292,7 @@ export function JobProgress({ job, onReset }: Props) {
                 onClick={() =>
                   imageSrc &&
                   setViewer({
-                    src: page.preview_url || page.original_url || imageSrc,
+                    src: imageSrc,
                     title: `${page.filename} · ${page.status}`,
                     pageIndex: page.index,
                   })
@@ -320,8 +342,9 @@ export function JobProgress({ job, onReset }: Props) {
           );
         })}
       </div>
+      )}
 
-            <Toast message={actionError} onClose={() => setActionError(null)} />
+      <Toast message={actionError} onClose={() => setActionError(null)} />
 
       {viewer && (
         <div
@@ -338,13 +361,25 @@ export function JobProgress({ job, onReset }: Props) {
             <div>
               <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
                 <p className="truncate text-sm font-medium">{viewer.title}</p>
-                <div className="flex gap-2">
-                  {job.pages[viewer.pageIndex]?.original_url && job.pages[viewer.pageIndex]?.preview_url && (
-                    <button type="button" className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs" onClick={() => setCompare((v) => !v)}>
-                      {compare ? "Single" : "Compare"}
-                    </button>
+                <div className="flex flex-wrap gap-2">
+                  {job.pages[viewer.pageIndex]?.original_url &&
+                    (previewOverrides[viewer.pageIndex] || job.pages[viewer.pageIndex]?.preview_url) && (
+                      <button
+                        type="button"
+                        className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                        onClick={() => setCompare((v) => !v)}
+                      >
+                        {compare ? "Single" : "Compare"}
+                      </button>
+                    )}
                   <ZoomControls zoom={zoom} onChange={setZoom} />
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditing(true)}
+                    className="rounded-lg border border-[var(--line)] bg-white/80 px-2 py-1 text-xs font-semibold"
+                  >
+                    Edit image
+                  </button>
                   <button
                     type="button"
                     onClick={() => setViewer(null)}
@@ -354,18 +389,43 @@ export function JobProgress({ job, onReset }: Props) {
                   </button>
                 </div>
               </div>
-              {compare && job.pages[viewer.pageIndex]?.original_url && job.pages[viewer.pageIndex]?.preview_url ? (
+              {compare &&
+              job.pages[viewer.pageIndex]?.original_url &&
+              (previewOverrides[viewer.pageIndex] || job.pages[viewer.pageIndex]?.preview_url) ? (
                 <CompareSlider
                   beforeSrc={job.pages[viewer.pageIndex].original_url!}
-                  afterSrc={job.pages[viewer.pageIndex].preview_url!}
+                  afterSrc={
+                    previewOverrides[viewer.pageIndex] || job.pages[viewer.pageIndex].preview_url!
+                  }
                   alt={viewer.title}
                 />
+              ) : regions && regions.length > 0 ? (
+                <RegionOverlay
+                  src={viewer.src}
+                  regions={regions}
+                  activeIndex={activeRegion}
+                  zoom={zoom}
+                  alt={viewer.title}
+                  onSelect={setActiveRegion}
+                  onChange={setRegions}
+                />
               ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={viewer.src} alt={viewer.title} className="max-h-[80vh] w-auto max-w-full rounded-lg origin-top-left transition-transform" style={{ transform: `scale(${zoom})` }} />
+                <div className="flex justify-center overflow-auto">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={viewer.src}
+                    alt={viewer.title}
+                    className="max-h-[80vh] w-auto max-w-full rounded-lg origin-top transition-transform"
+                    style={{ transform: `scale(${zoom})` }}
+                  />
+                </div>
               )}
             </div>
             <div className="space-y-3 rounded-xl border border-[var(--line)] bg-white/70 p-3">
+              <div className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--paper-deep)]/40 px-3 py-2 text-xs text-black/60">
+                Use <span className="font-semibold text-black/80">Edit image</span> for paint
+                touch-ups. Translation boxes stay on the page so you can see where text will sit.
+              </div>
               {regionsLoading ? (
                 <p className="text-sm text-black/50">Loading…</p>
               ) : regions && regions.length > 0 ? (
@@ -388,23 +448,47 @@ export function JobProgress({ job, onReset }: Props) {
                   </div>
                   <RegionEditor
                     regions={regions}
-                    onSave={async (next) => {
-                      const res = await fetch(`/api/chapters/${job.job_id}/pages/${viewer.pageIndex}/regions`, {
-                        method: "PUT",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ regions: next }),
-                      });
-                      if (!res.ok) throw new Error("Save failed");
+                    activeIndex={activeRegion}
+                    onActiveIndexChange={setActiveRegion}
+                    onChange={setRegions}
+                    onSave={async (next, options) => {
+                      const result = await savePageRegions(job.job_id, viewer.pageIndex, next, options);
                       setRegions(next);
+                      setPreviewOverrides((prev) => ({
+                        ...prev,
+                        [viewer.pageIndex]: result.preview_url,
+                      }));
+                      setViewer({ ...viewer, src: result.preview_url });
+                      setCompare(false);
                     }}
                   />
                 </>
               ) : (
-                <p className="text-sm text-black/50">No region sidecar for this page.</p>
+                <p className="text-sm text-black/50">
+                  {job.processing_mode === "strip"
+                    ? "Text was cleared from this page. Open Edit image to paint cleanup and place new text."
+                    : "No region sidecar for this page."}
+                </p>
               )}
             </div>
           </div>
         </div>
+      )}
+
+      {editing && viewer && (
+        <PageImageEditor
+          jobId={job.job_id}
+          pageIndex={viewer.pageIndex}
+          src={viewer.src}
+          title={viewer.title}
+          onClose={() => setEditing(false)}
+          onSaved={(previewUrl) => {
+            setPreviewOverrides((prev) => ({ ...prev, [viewer.pageIndex]: previewUrl }));
+            setViewer({ ...viewer, src: previewUrl });
+            setEditing(false);
+            setCompare(false);
+          }}
+        />
       )}
     </section>
   );

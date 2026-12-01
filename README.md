@@ -13,7 +13,8 @@ Pipeline design is inspired by [zyddnys/manga-image-translator](https://github.c
 - **OCR:** PaddleOCR (local, downscaled pages, merged bubbles)
 - **Translate (free default):** Google Translate endpoint (no key)
 - **Translate (optional):** Gemini API key, MyMemory, LibreTranslate
-- **Inpaint (default):** OpenCV TELEA (local, free)
+- **Inpaint (default):** bubble-shaped text erase (local TELEA on lettering only — no white squares)
+- **Bubble find fallback:** free Gemini Flash vision when local white-bubble detect finds nothing (uses `GEMINI_API_KEY` / UI key)
 
 ## Quick start
 
@@ -31,7 +32,7 @@ cd apps/web && npm install && npm run dev
 | Mode | What it does |
 |------|----------------|
 | `full` | OCR → translate → inpaint → typeset English onto the page (default) |
-| `strip` | OCR → inpaint only — erase dialogue without translating |
+| `strip` | OCR → inpaint only — erase dialogue without translating; then edit pages online to paint / paste text |
 | `translate_only` | OCR → translate — keep original art and write a `.regions.json` sidecar per page |
 
 Choose the mode in the upload UI (`processing_mode` form field). Strip mode skips the translator. Translate-only keeps the artwork untouched and shows English lines in the page viewer.
@@ -65,6 +66,7 @@ Free path needs no keys. For cleaner comic dialogue, choose Gemini in the UI and
 | GET | `/api/chapters/{id}/pages/{n}` | Result preview (falls back to original) |
 | GET | `/api/chapters/{id}/pages/{n}/original` | Original page |
 | GET | `/api/chapters/{id}/pages/{n}/regions` | OCR/translation sidecar (translate-only) |
+| PUT | `/api/chapters/{id}/pages/{n}/image` | Save a client-edited page image (paint / text tools) |
 | GET | `/api/chapters/{id}/download` | Result ZIP |
 
 ## Notes
