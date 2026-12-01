@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -18,6 +19,13 @@ router = APIRouter(prefix="/api/chapters", tags=["chapters"])
 
 class SaveRegionsRequest(BaseModel):
     regions: list[RegionStatus]
+    # False (default): draw translations onto the current edited result.
+    # True: wipe back to original upload, re-erase bubbles, then typeset.
+    rebuild_from_original: bool = False
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 @router.put("/{job_id}/pages/{page_index}/regions")
@@ -56,7 +64,18 @@ def save_page_regions(
         font_name=getattr(job, "font_name", None),
         glossary_json=getattr(job, "glossary_json", None),
         skip_sfx=False,
+        rebuild_from_original=bool(body.rebuild_from_original),
     )
+    job.updated_at = _utcnow()
+    db.add(job)
+    db.commit()
     if job.result_zip:
         pack_result_zip(Path(job.result_dir), Path(job.result_zip))
-    return {"job_id": job_id, "page_index": page_index, "saved": True}
+    bust = int(job.updated_at.timestamp()) if job.updated_at else 0
+    return {
+        "job_id": job_id,
+        "page_index": page_index,
+        "saved": True,
+        "preview_url": f"/api/chapters/{job_id}/pages/{page_index}?t={bust}",
+        "rebuild_from_original": bool(body.rebuild_from_original),
+    }
