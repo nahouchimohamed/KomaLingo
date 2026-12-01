@@ -77,6 +77,7 @@ def process_page(
     font_name: str | None = None,
     glossary_json: str | None = None,
     skip_sfx: bool = False,
+    rebuild_from_original: bool = False,
 ) -> PageResult:
     """Run the selected pipeline mode for one page."""
 
@@ -95,15 +96,21 @@ def process_page(
         stage("typeset")
         regions = _load_regions_sidecar(image_path, output_path)
         if not regions:
-            output_path.write_bytes(image_path.read_bytes())
+            if not output_path.exists():
+                output_path.write_bytes(image_path.read_bytes())
             stage("done")
             return PageResult(regions=[], output_path=str(output_path))
         for region in regions:
             region.translation = apply_glossary(region.translation or region.text, glossary)
         with tempfile.TemporaryDirectory(prefix="komalingo_") as tmp:
             cleaned = Path(tmp) / f"clean{image_path.suffix or '.png'}"
-            stage("inpaint")
-            get_inpaint_provider().erase(image_path, regions, cleaned)
+            # Default: keep Online Editor whitening / paint and only draw text on it.
+            # rebuild_from_original=True re-erases from the upload (old behavior).
+            if not rebuild_from_original and output_path.exists():
+                cleaned.write_bytes(output_path.read_bytes())
+            else:
+                stage("inpaint")
+                get_inpaint_provider().erase(image_path, regions, cleaned)
             render_translations(cleaned, regions, output_path, font_name=font_name)
         _write_regions_sidecar(output_path, regions, mode)
         stage("done")
@@ -116,7 +123,11 @@ def process_page(
         return PageResult(regions=[], output_path=str(output_path))
 
     stage("ocr")
-    regions = detect_text_regions(image_path, source_lang=source_lang)
+    regions = detect_text_regions(
+        image_path,
+        source_lang=source_lang,
+        api_key=translate_api_key,
+    )
     regions = filter_sfx(regions, skip_sfx)
     logger.info("Detected %d regions in %s (mode=%s)", len(regions), image_path.name, mode)
 
