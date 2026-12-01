@@ -16,7 +16,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
 
 COPY . .
 
-RUN mkdir -p /app/data/uploads /app/data/results /app/fonts \  # runtime storage
+# runtime storage + bundled fallback fonts for typesetting
+RUN mkdir -p /app/data/uploads /app/data/results /app/fonts \
     && (cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /app/fonts/NotoSans-Regular.ttf || true) \
     && (cp /usr/share/fonts/truetype/noto/NotoSans-Regular.ttf /app/fonts/NotoSans-Regular.ttf || true)
 
