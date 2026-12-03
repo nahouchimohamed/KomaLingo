@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     max_pages_per_chapter: int = 200
     job_ttl_hours: int = 72
     ocr_min_confidence: float = 0.48
-    ocr_min_area: int = 80
+    ocr_min_area: int = 500  # drop tiny leftover flecks / small black junk boxes
     inpaint_radius: int = 3
     inpaint_mask_pad: int = 5
     typeset_font: str = "default"
