@@ -6,6 +6,8 @@ FONT_DIR = Path(__file__).resolve().parents[2] / "fonts"
 
 FONT_PRESETS: dict[str, list[Path]] = {
     "default": [
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         FONT_DIR / "ComicNeue-Bold.ttf",
         FONT_DIR / "NotoSans-Bold.ttf",
         FONT_DIR / "NotoSans-Regular.ttf",
@@ -17,14 +19,16 @@ FONT_PRESETS: dict[str, list[Path]] = {
         FONT_DIR / "ComicNeue-Bold.ttf",
         Path("C:/Windows/Fonts/comic.ttf"),
         Path("C:/Windows/Fonts/comicbd.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
     ],
     "sans": [
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
         FONT_DIR / "NotoSans-Bold.ttf",
         FONT_DIR / "NotoSans-Regular.ttf",
         Path("C:/Windows/Fonts/arialbd.ttf"),
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
     ],
     "heavy": [
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
         Path("C:/Windows/Fonts/arialbd.ttf"),
         Path("C:/Windows/Fonts/impact.ttf"),
         FONT_DIR / "ComicNeue-Bold.ttf",
