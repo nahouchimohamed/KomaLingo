@@ -119,9 +119,49 @@ export async function getPageRegions(jobId: string, pageIndex: number): Promise<
   return res.json();
 }
 
+export async function savePageRegions(
+  jobId: string,
+  pageIndex: number,
+  regions: RegionStatus[],
+  options?: { rebuildFromOriginal?: boolean },
+): Promise<{ preview_url: string }> {
+  const res = await fetch(`/api/chapters/${jobId}/pages/${pageIndex}/regions`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      regions,
+      rebuild_from_original: Boolean(options?.rebuildFromOriginal),
+    }),
+  });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(detail || "Failed to save regions");
+  }
+  return res.json();
+}
+
 export async function reprocessPage(jobId: string, pageIndex: number): Promise<void> {
   const res = await fetch(`/api/chapters/${jobId}/pages/${pageIndex}/reprocess`, { method: "POST" });
   if (!res.ok) throw new Error("Reprocess failed");
+}
+
+export async function savePageImage(
+  jobId: string,
+  pageIndex: number,
+  blob: Blob,
+  filename = "page.png",
+): Promise<{ preview_url: string }> {
+  const form = new FormData();
+  form.append("file", blob, filename);
+  const res = await fetch(`/api/chapters/${jobId}/pages/${pageIndex}/image`, {
+    method: "PUT",
+    body: form,
+  });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(detail || "Failed to save edited page");
+  }
+  return res.json();
 }
 
 export function downloadUrl(jobId: string): string {
