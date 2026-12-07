@@ -21,7 +21,7 @@ export const MODE_COPY: Record<ProcessingMode, { label: string; hint: string; su
   },
   strip: {
     label: "Strip text only",
-    hint: "Erase dialogue bubbles and leave clean art — no translation pass.",
+    hint: "Erase dialogue without pasting new text. Open any page afterward to paint and place text yourself.",
     submit: "Strip text from pages",
   },
   translate_only: {

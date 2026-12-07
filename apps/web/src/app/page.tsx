@@ -92,7 +92,7 @@ export default function HomePage() {
           Translate a chapter the way you upload it.
         </h1>
         <p className="mt-4 max-w-xl text-base text-black/65">
-          Full redraw, strip text, translate-only, OCR-only, or typeset from edited regions — pages unlock one-by-one.
+          Full redraw, strip text (then paint and paste text online), translate-only, OCR-only, or typeset from edited regions — pages unlock one-by-one.
         </p>
       </header>
 
