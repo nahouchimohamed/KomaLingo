@@ -50,7 +50,7 @@ def blocks_to_regions(blocks: Sequence, *, language: str = "ja", min_area: int =
 def region_polygon(block) -> list[list[int]] | None:
     """Optional 4-point polygon for future sidecar persistence."""
     lines = getattr(block, "lines", None)
-    if lines:
+    if lines is not None and len(lines) > 0:
         pts = np.asarray(lines[0], dtype=np.int32).reshape(-1, 2)
         return [[int(x), int(y)] for x, y in pts.tolist()]
     pts = getattr(block, "pts", None)
