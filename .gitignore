@@ -30,3 +30,6 @@ coverage/
 # downloaded model weights
 /apps/api/models/
 /manga-image-translator/
+
+docker-compose.override.yml
+
