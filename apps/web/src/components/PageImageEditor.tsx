@@ -12,6 +12,7 @@ type Props = {
   title: string;
   onClose: () => void;
   onSaved: (previewUrl: string) => void;
+  onBeforeSave?: () => Promise<void>;
 };
 
 type TextLayer = {
@@ -40,6 +41,8 @@ type FloatingCut = {
 };
 
 const MAX_HISTORY = 30;
+
+type EditorSnap = { image: ImageData; texts: TextLayer[]; floating: FloatingCut | null };
 
 function canvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number) {
   const rect = canvas.getBoundingClientRect();
@@ -99,20 +102,20 @@ function hitText(layer: TextLayer, x: number, y: number): boolean {
   );
 }
 
-export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved }: Props) {
+export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved, onBeforeSave }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
   const drawing = useRef(false);
   const lastPoint = useRef<{ x: number; y: number } | null>(null);
-  const undoStack = useRef<ImageData[]>([]);
-  const redoStack = useRef<ImageData[]>([]);
+  const undoStack = useRef<EditorSnap[]>([]);
+  const redoStack = useRef<EditorSnap[]>([]);
   const selectStart = useRef<{ x: number; y: number } | null>(null);
   const dragText = useRef<{ id: string; ox: number; oy: number } | null>(null);
   const dragCut = useRef<{ ox: number; oy: number } | null>(null);
   const clipboard = useRef<ImageData | null>(null);
 
   const [ready, setReady] = useState(false);
-  const [tool, setTool] = useState<Tool>("cover");
+  const [tool, setTool] = useState<Tool>("brush");
   const [color, setColor] = useState("#ffffff");
   const [brushSize, setBrushSize] = useState(28);
   const [fontSize, setFontSize] = useState(28);
@@ -126,8 +129,25 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [displayScale, setDisplayScale] = useState(1);
+  const [viewZoom, setViewZoom] = useState(1);
+  const viewZoomRef = useRef(1);
+  const zoomAnchorRef = useRef<{ clientX: number; clientY: number; fracX: number; fracY: number } | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const fittedRef = useRef<{ w: number; h: number } | null>(null);
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const [fitted, setFitted] = useState<{ w: number; h: number } | null>(null);
+  const [nudge, setNudge] = useState({ x: 0, y: 0 });
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const textsRef = useRef<TextLayer[]>([]);
+  const floatingRef = useRef<FloatingCut | null>(null);
+
+  useEffect(() => {
+    textsRef.current = texts;
+  }, [texts]);
+  useEffect(() => {
+    floatingRef.current = floating;
+  }, [floating]);
 
   const syncOverlaySize = useCallback(() => {
     const canvas = canvasRef.current;
@@ -140,45 +160,60 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
     setDisplayScale(canvas.clientWidth / Math.max(1, canvas.width));
   }, []);
 
-  const pushHistory = useCallback(() => {
+  const captureSnap = useCallback((): EditorSnap | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    return {
+      image: ctx.getImageData(0, 0, canvas.width, canvas.height),
+      texts: structuredClone(textsRef.current),
+      floating: floatingRef.current
+        ? { ...floatingRef.current, image: floatingRef.current.image }
+        : null,
+    };
+  }, []);
+
+  const applySnap = useCallback((snap: EditorSnap) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
-    undoStack.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    ctx.putImageData(snap.image, 0, 0);
+    setTexts(snap.texts);
+    setFloating(snap.floating);
+    setDirty(true);
+  }, []);
+
+  const pushHistory = useCallback(() => {
+    const snap = captureSnap();
+    if (!snap) return;
+    undoStack.current.push(snap);
     if (undoStack.current.length > MAX_HISTORY) undoStack.current.shift();
     redoStack.current = [];
     setCanUndo(true);
     setCanRedo(false);
-  }, []);
+  }, [captureSnap]);
 
   const undo = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
     const prev = undoStack.current.pop();
     if (!prev) return;
-    redoStack.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
-    ctx.putImageData(prev, 0, 0);
+    const current = captureSnap();
+    if (current) redoStack.current.push(current);
+    applySnap(prev);
     setCanUndo(undoStack.current.length > 0);
     setCanRedo(true);
-    setDirty(true);
-  }, []);
+  }, [applySnap, captureSnap]);
 
   const redo = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
     const next = redoStack.current.pop();
     if (!next) return;
-    undoStack.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
-    ctx.putImageData(next, 0, 0);
+    const current = captureSnap();
+    if (current) undoStack.current.push(current);
+    applySnap(next);
     setCanUndo(true);
     setCanRedo(redoStack.current.length > 0);
-    setDirty(true);
-  }, []);
+  }, [applySnap, captureSnap]);
 
   const paintOverlay = useCallback(() => {
     const canvas = canvasRef.current;
@@ -214,6 +249,21 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
       ctx.restore();
     }
 
+    if (hover && (tool === "brush" || tool === "cover" || tool === "eraser" || tool === "eyedropper")) {
+      const radius = tool === "eyedropper" ? 8 : Math.max(1, brushSize / 2);
+      const ring = Math.max(1, 1.5 / Math.max(displayScale, 0.2));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(hover.x, hover.y, radius, 0, Math.PI * 2);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = ring * 3;
+      ctx.stroke();
+      ctx.strokeStyle = tool === "eraser" ? "#c43c28" : "#141414";
+      ctx.lineWidth = ring;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (floating) {
       const tmp = document.createElement("canvas");
       tmp.width = floating.w;
@@ -226,7 +276,7 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
       ctx.strokeRect(floating.x, floating.y, floating.w, floating.h);
       ctx.restore();
     }
-  }, [texts, activeTextId, selection, floating]);
+  }, [texts, activeTextId, selection, floating, hover, tool, brushSize, color, displayScale]);
 
   useEffect(() => {
     paintOverlay();
@@ -234,31 +284,58 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
 
   useEffect(() => {
     let cancelled = false;
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      if (cancelled) return;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      canvas.width = img.naturalWidth || img.width;
-      canvas.height = img.naturalHeight || img.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(img, 0, 0);
-      undoStack.current = [];
-      redoStack.current = [];
-      setCanUndo(false);
-      setCanRedo(false);
-      setReady(true);
-      setDirty(false);
-      requestAnimationFrame(syncOverlaySize);
-    };
-    img.onerror = () => {
-      if (!cancelled) setError("Could not load page image for editing.");
-    };
-    img.src = src;
+    let objectUrl: string | null = null;
+
+    async function load() {
+      setReady(false);
+      setError(null);
+      try {
+        const res = await fetch(src, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        objectUrl = URL.createObjectURL(blob);
+        const img = new Image();
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error("decode failed"));
+          img.src = objectUrl!;
+        });
+        if (cancelled) return;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0);
+        undoStack.current = [];
+        redoStack.current = [];
+        setCanUndo(false);
+        setCanRedo(false);
+        setReady(true);
+        setDirty(false);
+        const maxH = Math.max(240, window.innerHeight - 220);
+        const maxW = Math.max(240, (stageRef.current?.clientWidth || window.innerWidth) - 64);
+        const ratio = canvas.width / Math.max(1, canvas.height);
+        let height = Math.min(maxH, canvas.height);
+        let width = height * ratio;
+        if (width > maxW) {
+          width = maxW;
+          height = width / ratio;
+        }
+        const nextFit = { w: width, h: height };
+        fittedRef.current = nextFit;
+        setFitted(nextFit);
+        requestAnimationFrame(syncOverlaySize);
+      } catch {
+        if (!cancelled) setError("Could not load page image for editing.");
+      }
+    }
+
+    load();
     return () => {
       cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [src, syncOverlaySize]);
 
@@ -269,6 +346,51 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [syncOverlaySize]);
+
+  useEffect(() => {
+    const id = requestAnimationFrame(syncOverlaySize);
+    return () => cancelAnimationFrame(id);
+  }, [viewZoom, fitted, syncOverlaySize]);
+
+  useEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    const el = stageRef.current;
+    if (!anchor || !el) return;
+    zoomAnchorRef.current = null;
+    const after = el.querySelector("canvas")?.getBoundingClientRect();
+    if (!after || after.width <= 0) return;
+    const desiredLeft = anchor.clientX - anchor.fracX * after.width;
+    const desiredTop = anchor.clientY - anchor.fracY * after.height;
+    const wantL = el.scrollLeft + (after.left - desiredLeft);
+    const wantT = el.scrollTop + (after.top - desiredTop);
+    el.scrollLeft = wantL;
+    el.scrollTop = wantT;
+    const remainX = wantL - el.scrollLeft;
+    const remainY = wantT - el.scrollTop;
+    if (Math.abs(remainX) < 0.5 && Math.abs(remainY) < 0.5) return;
+    setNudge((prev) => ({ x: prev.x - remainX, y: prev.y - remainY }));
+  }, [viewZoom]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const prev = viewZoomRef.current;
+      const next = Math.min(4, Math.max(0.25, Math.round(prev * (e.deltaY < 0 ? 1.1 : 0.9) * 100) / 100));
+      if (next === prev) return;
+      const target = el.querySelector("canvas");
+      const before = target?.getBoundingClientRect();
+      const fracX = before && before.width > 0 ? (e.clientX - before.left) / before.width : 0.5;
+      const fracY = before && before.height > 0 ? (e.clientY - before.top) / before.height : 0.5;
+      zoomAnchorRef.current = { clientX: e.clientX, clientY: e.clientY, fracX, fracY };
+      viewZoomRef.current = next;
+      setViewZoom(next);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [ready]);
 
   const flattenTexts = useCallback(() => {
     if (!texts.length) return;
@@ -347,6 +469,9 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const meta = e.ctrlKey || e.metaKey;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inField = tag === "TEXTAREA" || tag === "INPUT";
+
       if (e.key === "Escape") {
         if (floating) {
           setFloating(null);
@@ -374,6 +499,17 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
         redo();
         return;
       }
+      if (!inField && !meta) {
+        const key = e.key.toLowerCase();
+        if (key === "b") setTool("brush");
+        else if (key === "e") setTool("eraser");
+        else if (key === "i") setTool("eyedropper");
+        else if (key === "t") setTool("text");
+        else if (key === "w") setTool("cover");
+        else if (key === "[") setBrushSize((n) => Math.max(2, n - 2));
+        else if (key === "]") setBrushSize((n) => Math.min(120, n + 2));
+      }
+      if (inField) return;
       if (meta && e.key.toLowerCase() === "x") {
         e.preventDefault();
         cutSelection();
@@ -455,7 +591,14 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
       "#" +
       [pixel[0], pixel[1], pixel[2]].map((v) => v.toString(16).padStart(2, "0")).join("");
     setColor(hex);
-    setTool("brush");
+    const lum = (pixel[0] * 299 + pixel[1] * 587 + pixel[2] * 114) / 1000;
+    const fill = lum > 160 ? "#111111" : "#f8f8f8";
+    const stroke = lum > 160 ? "#ffffff" : "#141414";
+    setTextColor(fill);
+    setTextStroke(stroke);
+    setTexts((prev) =>
+      prev.map((t) => (t.id === activeTextId ? { ...t, fill, stroke } : t)),
+    );
   }
 
   function onPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
@@ -463,6 +606,11 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
     const canvas = canvasRef.current;
     if (!canvas) return;
     const pt = canvasPoint(canvas, e.clientX, e.clientY);
+
+    if (e.button === 2) {
+      sampleColor(pt.x, pt.y);
+      return;
+    }
 
     if (floating) {
       if (
@@ -478,12 +626,7 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
       dropFloating();
     }
 
-    if (tool === "eyedropper") {
-      sampleColor(pt.x, pt.y);
-      return;
-    }
-
-    if (tool === "text" || texts.length) {
+    if (tool !== "eyedropper" && (tool === "text" || texts.length)) {
       const hit = [...texts].reverse().find((layer) => hitText(layer, pt.x, pt.y));
       if (hit) {
         setActiveTextId(hit.id);
@@ -530,6 +673,11 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
     const canvas = canvasRef.current;
     if (!canvas) return;
     const pt = canvasPoint(canvas, e.clientX, e.clientY);
+    if (tool === "brush" || tool === "cover" || tool === "eraser" || tool === "eyedropper") {
+      setHover(pt);
+    } else if (hover) {
+      setHover(null);
+    }
 
     if (dragCut.current && floating) {
       setFloating({
@@ -603,6 +751,7 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
     setSaving(true);
     setError(null);
     try {
+      await onBeforeSave?.();
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), "image/png"));
       if (!blob) throw new Error("Could not export canvas");
       const result = await savePageImage(jobId, pageIndex, blob, `page-${pageIndex}.png`);
@@ -636,13 +785,13 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex flex-col text-[var(--ink)]"
+      className="fixed inset-0 z-[200] flex flex-col text-[var(--ink)]"
       style={{
         background:
           "radial-gradient(circle at 12% 8%, rgba(196, 60, 40, 0.12), transparent 32%), radial-gradient(circle at 88% 0%, rgba(28, 24, 20, 0.08), transparent 28%), linear-gradient(180deg, #f7f1e8 0%, var(--paper) 45%, #efe4d4 100%)",
       }}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--paper)]/90 px-4 py-3 backdrop-blur">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] bg-[var(--paper)] px-4 py-3">
         <div className="min-w-0">
           <p className="text-[10px] uppercase tracking-[0.18em] text-black/45">Online page editor</p>
           <h2 className="truncate text-lg font-semibold" style={{ fontFamily: "var(--font-display), sans-serif" }}>
@@ -670,12 +819,12 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
         </div>
       </header>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--paper-deep)]/35 px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--paper-deep)] px-4 py-2">
         {toolBtn("cover", "White")}
         {toolBtn("brush", "Brush")}
         {toolBtn("eraser", "Erase")}
         {toolBtn("select", "Select/Cut")}
-        {toolBtn("eyedropper", "Sample")}
+        {toolBtn("eyedropper", "Pick color")}
         {toolBtn("text", "Text")}
         <label className="ml-2 flex items-center gap-2 text-xs text-black/55">
           Size
@@ -683,10 +832,10 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
             type="range"
             min={4}
             max={120}
-            value={tool === "text" ? fontSize : brushSize}
+            value={tool === "text" || activeText ? fontSize : brushSize}
             onChange={(e) => {
               const value = Number(e.target.value);
-              if (tool === "text") {
+              if (tool === "text" || activeTextId) {
                 setFontSize(value);
                 if (activeTextId) {
                   setTexts((prev) => prev.map((t) => (t.id === activeTextId ? { ...t, fontSize: value } : t)));
@@ -695,19 +844,36 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
             }}
             className="w-28"
           />
+          <input
+            type="number"
+            min={4}
+            max={120}
+            className="w-14 rounded border border-[var(--line)] bg-white px-1 py-0.5 tabular-nums"
+            value={tool === "text" || activeText ? fontSize : brushSize}
+            onChange={(e) => {
+              const value = Math.max(4, Math.min(120, Number(e.target.value) || 4));
+              if (tool === "text" || activeTextId) {
+                setFontSize(value);
+                if (activeTextId) {
+                  setTexts((prev) => prev.map((t) => (t.id === activeTextId ? { ...t, fontSize: value } : t)));
+                }
+              } else setBrushSize(value);
+            }}
+          />
         </label>
-        {(tool === "brush" || tool === "cover") && (
-          <label className="flex items-center gap-2 text-xs text-black/55">
-            Color
-            <input
-              type="color"
-              value={tool === "cover" ? "#ffffff" : color}
-              onChange={(e) => {
-                setColor(e.target.value);
-                if (tool === "cover") setTool("brush");
-              }}
-            />
-          </label>
+        <label className="flex items-center gap-2 text-xs text-black/55">
+          Brush
+          <input
+            type="color"
+            value={tool === "cover" ? "#ffffff" : color}
+            onChange={(e) => {
+              setColor(e.target.value);
+              if (tool === "cover") setTool("brush");
+            }}
+          />
+        </label>
+        {tool === "eyedropper" && (
+          <span className="text-xs text-black/45">Click the page to sample a color, then paint with Brush.</span>
         )}
         {(tool === "text" || activeText) && (
           <>
@@ -762,8 +928,8 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
         </button>
       </div>
 
-      <p className="px-4 py-2 text-xs text-black/50">
-        Ctrl+Z / Ctrl+Y undo redo · Select then Ctrl+X cut, drag to move, Enter to place · Text stays movable until Bake/Save
+      <p className="shrink-0 bg-[var(--paper)] px-4 py-2 text-xs text-black/50">
+        Ctrl+scroll zooms this image · Right-click picks a color, left-click paints · B brush, E erase, I picker, T text · Ctrl+Z undo paint
       </p>
 
       {error && (
@@ -772,21 +938,46 @@ export function PageImageEditor({ jobId, pageIndex, src, title, onClose, onSaved
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1 overflow-auto p-4">
-        <div className="flex min-h-full items-center justify-center">
+      <div ref={stageRef} className="relative min-h-0 flex-1 overflow-auto p-4">
+        <div className="inline-block" style={{ marginLeft: nudge.x, marginTop: nudge.y }}>
           <div className="rounded-2xl border border-[var(--line)] bg-white/60 p-3 shadow-[0_18px_50px_rgba(18,16,14,0.12)]">
-            <div className="relative inline-block max-w-full">
+            <div
+              className="relative inline-block"
+              style={
+                fitted
+                  ? { width: fitted.w * viewZoom, height: fitted.h * viewZoom }
+                  : undefined
+              }
+            >
               <canvas
                 ref={canvasRef}
-                className={`block max-h-[calc(100vh-12rem)] max-w-full touch-none rounded-lg ${
-                  tool === "text" ? "cursor-text" : "cursor-crosshair"
-                } ${ready ? "" : "opacity-40"}`}
+                onContextMenu={(e) => e.preventDefault()}
+                style={{
+                  cursor:
+                    tool === "text"
+                      ? "text"
+                      : tool === "eyedropper"
+                        ? "none"
+                        : tool === "select"
+                          ? "crosshair"
+                          : "none",
+                }}
+                className={`relative z-0 block h-full w-full touch-none rounded-lg ${
+                  ready ? "" : "opacity-40"
+                }`}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
-                onPointerLeave={onPointerUp}
+                onPointerLeave={(e) => {
+                  setHover(null);
+                  onPointerUp(e);
+                }}
               />
-              <canvas ref={overlayRef} className="pointer-events-none absolute left-0 top-0" />
+              <canvas
+                ref={overlayRef}
+                className="pointer-events-none absolute left-0 top-0 z-[1]"
+                style={{ width: "100%", height: "100%" }}
+              />
               {activeText && (
                 <textarea
                   autoFocus
