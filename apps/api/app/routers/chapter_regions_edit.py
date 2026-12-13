@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import ChapterJob
-from app.pipeline.orchestrator import process_page
+from app.pipeline.orchestrator import _load_regions_sidecar, process_page
 from app.schemas import RegionStatus
 from app.services.storage import list_page_images, pack_result_zip
 
@@ -44,6 +44,7 @@ def save_page_regions(
     page = pages[page_index]
     out = Path(job.result_dir) / page.name
     sidecar = Path(job.result_dir) / f"{page.name}.regions.json"
+    previous = _load_regions_sidecar(page, out) if sidecar.exists() else []
     sidecar.write_text(
         json.dumps(
             {
@@ -65,6 +66,7 @@ def save_page_regions(
         glossary_json=getattr(job, "glossary_json", None),
         skip_sfx=False,
         rebuild_from_original=bool(body.rebuild_from_original),
+        previous_regions=previous,
     )
     job.updated_at = _utcnow()
     db.add(job)

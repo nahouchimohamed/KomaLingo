@@ -9,6 +9,7 @@ class TextRegion:
     translation: str = ""
     language: str = "unknown"
     polygon: list[list[int]] | None = None  # optional MIT quad, editor still uses bbox
+    font_size: int | None = None  # per-bubble typeset size in px; None = auto-fit
 
 
 @dataclass

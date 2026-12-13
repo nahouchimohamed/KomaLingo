@@ -63,8 +63,13 @@ def _fit_font(
     box_h: int,
     draw: ImageDraw.ImageDraw,
     font_name: str | None = None,
+    *,
+    preferred_size: int | None = None,
 ) -> tuple[ImageFont.ImageFont, list[str], int]:
-    start = min(42, max(12, int(box_h * 0.42)))
+    if preferred_size:
+        start = max(10, min(72, int(preferred_size)))
+    else:
+        start = min(28, max(10, int(box_h * 0.22)))
     for size in range(start, 9, -1):
         font = _load_font(size, font_name=font_name)
         lines = _wrap_text(text, font, max(10, box_w - 10), draw)
@@ -93,11 +98,78 @@ def _typeset_text(region: TextRegion) -> str:
     return ""
 
 
+def _box_tuple(region: TextRegion) -> tuple[int, int, int, int]:
+    x1, y1, x2, y2 = region.bbox
+    return int(x1), int(y1), int(x2), int(y2)
+
+
+def region_changed(old: TextRegion, new: TextRegion) -> bool:
+    if _box_tuple(old) != _box_tuple(new):
+        return True
+    if (old.translation or "").strip() != (new.translation or "").strip():
+        return True
+    return (old.font_size or None) != (new.font_size or None)
+
+
+def _paste_clean(image: Image.Image, clean: Image.Image, bbox: tuple[int, int, int, int], pad: int = 2) -> None:
+    x1, y1, x2, y2 = bbox
+    x1 = max(0, x1 - pad)
+    y1 = max(0, y1 - pad)
+    x2 = min(image.width, x2 + pad)
+    y2 = min(image.height, y2 + pad)
+    if x2 <= x1 or y2 <= y1:
+        return
+    image.paste(clean.crop((x1, y1, x2, y2)), (x1, y1))
+
+
+def patch_changed_translations(
+    result_path: Path,
+    clean_path: Path,
+    old_regions: list[TextRegion],
+    new_regions: list[TextRegion],
+    output_path: Path,
+    font_name: str | None = None,
+) -> Path:
+    """Repaint only bubbles whose box, text, or font changed. Leave the rest of the page pixels alone."""
+    image = Image.open(result_path).convert("RGB")
+    clean = Image.open(clean_path).convert("RGB")
+    if clean.size != image.size:
+        clean = clean.resize(image.size, Image.BILINEAR)
+
+    to_draw: list[TextRegion] = []
+    count = max(len(old_regions), len(new_regions))
+    for index in range(count):
+        old = old_regions[index] if index < len(old_regions) else None
+        new = new_regions[index] if index < len(new_regions) else None
+        if old is not None and new is not None and not region_changed(old, new):
+            continue
+        if old is not None:
+            _paste_clean(image, clean, _box_tuple(old))
+        if new is not None:
+            _paste_clean(image, clean, _box_tuple(new))
+            to_draw.append(new)
+
+    if not to_draw:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if output_path.resolve() != result_path.resolve():
+            image.save(output_path)
+        return output_path
+
+    scratch = output_path.with_name(output_path.name + ".patch.png")
+    image.save(scratch)
+    try:
+        return render_translations(scratch, to_draw, output_path, font_name=font_name, wipe_bbox=False)
+    finally:
+        scratch.unlink(missing_ok=True)
+
+
 def render_translations(
     image_path: Path,
     regions: list[TextRegion],
     output_path: Path,
     font_name: str | None = None,
+    *,
+    wipe_bbox: bool = True,
 ) -> Path:
     image = Image.open(image_path).convert("RGB")
     draw = ImageDraw.Draw(image)
@@ -108,18 +180,26 @@ def render_translations(
             continue
         x1, y1, x2, y2 = region.bbox
         pad = get_settings().typeset_padding
-        # Wipe the target square white first so leftover black flecks don't hide English.
-        wipe = [
-            max(0, x1 - 1),
-            max(0, y1 - 1),
-            min(image.width, x2 + 1),
-            min(image.height, y2 + 1),
-        ]
-        draw.rectangle(wipe, fill=(255, 255, 255))
+        if wipe_bbox:
+            # Wipe the target square white first so leftover black flecks don't hide English.
+            wipe = [
+                max(0, x1 - 1),
+                max(0, y1 - 1),
+                min(image.width, x2 + 1),
+                min(image.height, y2 + 1),
+            ]
+            draw.rectangle(wipe, fill=(255, 255, 255))
 
         x1, y1, x2, y2 = x1 + pad, y1 + pad, x2 - pad, y2 - pad
         box_w, box_h = max(12, x2 - x1), max(12, y2 - y1)
-        font, lines, line_h = _fit_font(text, box_w, box_h, draw, font_name=font_name)
+        font, lines, line_h = _fit_font(
+            text,
+            box_w,
+            box_h,
+            draw,
+            font_name=font_name,
+            preferred_size=getattr(region, "font_size", None),
+        )
         total_h = line_h * len(lines)
         y = y1 + max(0, (box_h - total_h) // 2)
         stroke = outline_width(line_h, style="soft")

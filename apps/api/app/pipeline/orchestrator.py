@@ -13,7 +13,7 @@ from app.pipeline.inpaint import get_inpaint_provider
 from app.pipeline.sfx import filter_sfx
 from app.pipeline.translate import get_translate_provider
 from app.pipeline.types import PageResult, TextRegion
-from app.pipeline.typeset import render_translations
+from app.pipeline.typeset import patch_changed_translations, render_translations
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ def _regions_payload(regions: list[TextRegion]) -> list[dict]:
             "bbox": [int(round(v)) for v in region.bbox],
             "confidence": region.confidence,
             "language": region.language,
+            "font_size": region.font_size,
         }
         poly = getattr(region, "polygon", None)
         if poly:
@@ -45,6 +46,16 @@ def _write_regions_sidecar(output_path: Path, regions: list[TextRegion], mode: s
         json.dumps({"mode": mode, "regions": _regions_payload(regions)}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+
+
+def _is_pristine_upload(image_path: Path, output_path: Path) -> bool:
+    """True when the result file is still a byte-identical copy of the upload (translate-only, etc.)."""
+    if not output_path.exists():
+        return True
+    try:
+        return image_path.read_bytes() == output_path.read_bytes()
+    except OSError:
+        return False
 
 
 def _load_regions_sidecar(image_path: Path, output_path: Path) -> list[TextRegion]:
@@ -64,6 +75,7 @@ def _load_regions_sidecar(image_path: Path, output_path: Path) -> list[TextRegio
                         translation=item.get("translation", ""),
                         language=item.get("language", "unknown"),
                         polygon=item.get("polygon"),
+                        font_size=int(item["font_size"]) if item.get("font_size") else None,
                     )
                 )
             return regions
@@ -83,6 +95,7 @@ def process_page(
     glossary_json: str | None = None,
     skip_sfx: bool = False,
     rebuild_from_original: bool = False,
+    previous_regions: list[TextRegion] | None = None,
 ) -> PageResult:
     """Run the selected pipeline mode for one page."""
 
@@ -111,12 +124,34 @@ def process_page(
             cleaned = Path(tmp) / f"clean{image_path.suffix or '.png'}"
             # Default: keep Online Editor whitening / paint and only draw text on it.
             # rebuild_from_original=True re-erases from the upload (old behavior).
-            if not rebuild_from_original and output_path.exists():
-                cleaned.write_bytes(output_path.read_bytes())
-            else:
+            pristine = _is_pristine_upload(image_path, output_path)
+            did_inpaint = rebuild_from_original or pristine or not output_path.exists()
+            clean_plate = Path(str(output_path) + ".clean.png")
+            if did_inpaint:
                 stage("inpaint")
                 get_inpaint_provider().erase(image_path, regions, cleaned)
-            render_translations(cleaned, regions, output_path, font_name=font_name)
+                clean_plate.write_bytes(cleaned.read_bytes())
+                render_translations(
+                    cleaned,
+                    regions,
+                    output_path,
+                    font_name=font_name,
+                    wipe_bbox=True,
+                )
+            else:
+                # Only the bubbles that moved, changed text, or changed font get repainted.
+                stage("inpaint")
+                cover = list(previous_regions or []) + list(regions)
+                get_inpaint_provider().erase(image_path, cover, cleaned)
+                clean_plate.write_bytes(cleaned.read_bytes())
+                patch_changed_translations(
+                    output_path,
+                    clean_plate,
+                    previous_regions or [],
+                    regions,
+                    output_path,
+                    font_name=font_name,
+                )
         _write_regions_sidecar(output_path, regions, mode)
         stage("done")
         return PageResult(regions=regions, output_path=str(output_path))

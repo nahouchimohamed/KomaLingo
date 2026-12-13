@@ -11,6 +11,7 @@ class RegionStatus(BaseModel):
     confidence: float = 1.0
     language: str = "unknown"
     polygon: list[list[int]] | None = None
+    font_size: int | None = None
 
     @field_validator("bbox", mode="before")
     @classmethod

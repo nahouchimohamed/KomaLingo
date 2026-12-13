@@ -18,18 +18,7 @@ export function regionArea(bbox: number[]): number {
   return Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
 }
 
-/** Drop tiny leftover OCR boxes (small black flecks / junk detections). */
-export function dropTinyRegions<T extends { bbox: number[] }>(
-  regions: T[],
-  opts?: { minW?: number; minH?: number; minArea?: number },
-): T[] {
-  const minW = opts?.minW ?? 22;
-  const minH = opts?.minH ?? 22;
-  const minArea = opts?.minArea ?? 500;
-  return regions.filter((region) => {
-    const [x1, y1, x2, y2] = region.bbox;
-    const w = x2 - x1;
-    const h = y2 - y1;
-    return w >= minW && h >= minH && w * h >= minArea;
-  });
+export function suggestedFontSize(bbox: number[]): number {
+  const h = Math.max(12, (bbox[3] || 0) - (bbox[1] || 0));
+  return Math.max(10, Math.min(18, Math.round(h * 0.14)));
 }
