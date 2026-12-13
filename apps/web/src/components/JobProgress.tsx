@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChapterStatus, PageRegions, PageStatus, RegionStatus } from "@/lib/api";
 import {
   cancelChapter,
@@ -9,9 +10,11 @@ import {
   partialDownloadUrl,
   reprocessPage,
   retryChapter,
+  savePageImage,
   savePageRegions,
 } from "@/lib/api";
-import { CompareSlider } from "@/components/CompareSlider";
+import { PageCompare } from "@/components/PageCompare";
+import { useSnapshotHistory } from "@/lib/editHistory";
 import { ProgressRing } from "@/components/ProgressRing";
 import { ZoomControls } from "@/components/ZoomControls";
 import { Toast } from "@/components/Toast";
@@ -21,13 +24,15 @@ import { RegionEditor } from "@/components/RegionEditor";
 import { RegionOverlay } from "@/components/RegionOverlay";
 import { PageImageEditor } from "@/components/PageImageEditor";
 import { downloadText, regionsToCsv, regionsToTxt } from "@/lib/exportScript";
-import { dropTinyRegions } from "@/lib/bbox";
+import { suggestedFontSize } from "@/lib/bbox";
 import { SOURCE_LABELS, TARGET_LABELS, langLabel } from "@/lib/langs";
 
 type Props = {
   job: ChapterStatus;
   onReset: () => void;
 };
+
+type CompareMode = "off" | "sideBySide" | "slider";
 
 function modeLabel(mode: string): string {
   if (mode === "strip") return "Strip text";
@@ -64,13 +69,31 @@ export function JobProgress({ job, onReset }: Props) {
   const [viewer, setViewer] = useState<{ src: string; title: string; pageIndex: number } | null>(null);
   const [regions, setRegions] = useState<RegionStatus[] | null>(null);
   const [regionsLoading, setRegionsLoading] = useState(false);
-  const [compare, setCompare] = useState(false);
+  const [compareMode, setCompareMode] = useState<CompareMode>("off");
+  const regionHistory = useSnapshotHistory<RegionStatus[]>();
+  const pageUndo = useRef<{ regions: RegionStatus[]; blob: Blob }[]>([]);
+  const pageRedo = useRef<{ regions: RegionStatus[]; blob: Blob }[]>([]);
   const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+  const zoomAnchorRef = useRef<{ clientX: number; clientY: number; fracX: number; fracY: number } | null>(null);
   const [scrollMode, setScrollMode] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [previewOverrides, setPreviewOverrides] = useState<Record<number, string>>({});
   const [activeRegion, setActiveRegion] = useState<number | null>(null);
+  const [showRegionBoxes, setShowRegionBoxes] = useState(true);
+  const [fontDraft, setFontDraft] = useState("");
+
+  useEffect(() => {
+    if (activeRegion == null || !regions?.[activeRegion]) return;
+    const region = regions[activeRegion];
+    setFontDraft(String(region.font_size || suggestedFontSize(region.bbox)));
+    // Only refresh the field when the selected box changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRegion, viewer?.pageIndex]);
+  const imageStageRef = useRef<HTMLDivElement | null>(null);
+  const viewerDialogRef = useRef<HTMLDivElement | null>(null);
+  const viewerImageRef = useRef<HTMLDivElement | null>(null);
 
   const hint = useMemo(() => {
     if (job.status === "completed") return "All pages ready.";
@@ -82,9 +105,22 @@ export function JobProgress({ job, onReset }: Props) {
   }, [job]);
 
   useEffect(() => {
+    pageUndo.current = [];
+    pageRedo.current = [];
+    regionHistory.reset();
+    const content = imageStageRef.current?.firstElementChild as HTMLElement | null;
+    if (content) {
+      content.style.marginLeft = "0px";
+      content.style.marginTop = "0px";
+    }
+  }, [viewer?.pageIndex, job.job_id]);
+
+  useEffect(() => {
     if (!viewer) {
       setRegions(null);
       setActiveRegion(null);
+      setShowRegionBoxes(true);
+      setCompareMode("off");
       return;
     }
     setActiveRegion(null);
@@ -97,8 +133,7 @@ export function JobProgress({ job, onReset }: Props) {
     setRegionsLoading(true);
     getPageRegions(job.job_id, viewer.pageIndex)
       .then((payload: PageRegions) => {
-        // Drop tiny leftover OCR flecks (small black boxes) up front.
-        if (!cancelled) setRegions(dropTinyRegions(payload.regions));
+        if (!cancelled) setRegions(payload.regions);
       })
       .catch(() => {
         if (!cancelled) setRegions([]);
@@ -109,16 +144,118 @@ export function JobProgress({ job, onReset }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [viewer, job.job_id, job.pages]);
+  }, [viewer?.pageIndex, job.job_id]);
+
+  useEffect(() => {
+    if (!viewer) {
+      document.body.style.overflow = "";
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    requestAnimationFrame(() => {
+      viewerDialogRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      viewerImageRef.current?.scrollTo({ top: 0, left: 0 });
+    });
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [viewer?.pageIndex]);
+
+  useEffect(() => {
+    const el = imageStageRef.current;
+    if (!el || !viewer || editing) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const prev = zoomRef.current;
+      const next = Math.min(4, Math.max(0.35, Math.round(prev * (e.deltaY < 0 ? 1.1 : 0.9) * 100) / 100));
+      if (next === prev) return;
+      const target = el.querySelector("img");
+      const before = target?.getBoundingClientRect();
+      const fracX = before && before.width > 0 ? (e.clientX - before.left) / before.width : 0.5;
+      const fracY = before && before.height > 0 ? (e.clientY - before.top) / before.height : 0.5;
+      zoomAnchorRef.current = { clientX: e.clientX, clientY: e.clientY, fracX, fracY };
+      zoomRef.current = next;
+      setZoom(next);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [viewer?.pageIndex, editing, compareMode]);
+
+  useEffect(() => {
+    const anchor = zoomAnchorRef.current;
+    const el = imageStageRef.current;
+    if (!anchor || !el) return;
+    zoomAnchorRef.current = null;
+    const after = el.querySelector("img")?.getBoundingClientRect();
+    if (!after || after.width <= 0) return;
+    const desiredLeft = anchor.clientX - anchor.fracX * after.width;
+    const desiredTop = anchor.clientY - anchor.fracY * after.height;
+    const wantL = el.scrollLeft + (after.left - desiredLeft);
+    const wantT = el.scrollTop + (after.top - desiredTop);
+    el.scrollLeft = wantL;
+    el.scrollTop = wantT;
+    const remainX = wantL - el.scrollLeft;
+    const remainY = wantT - el.scrollTop;
+    const content = el.firstElementChild as HTMLElement | null;
+    if (!content || (Math.abs(remainX) < 0.5 && Math.abs(remainY) < 0.5)) return;
+    const marginLeft = parseFloat(content.style.marginLeft || "0") || 0;
+    const marginTop = parseFloat(content.style.marginTop || "0") || 0;
+    content.style.marginLeft = `${marginLeft - remainX}px`;
+    content.style.marginTop = `${marginTop - remainY}px`;
+  }, [zoom]);
+
+  const restorePage = useCallback(
+    async (direction: "undo" | "redo") => {
+      if (!viewer) return;
+      const src = viewer.src;
+      const currentRegions = regions ? structuredClone(regions) : [];
+      const stack = direction === "undo" ? pageUndo : pageRedo;
+      const other = direction === "undo" ? pageRedo : pageUndo;
+      const snap = stack.current.pop();
+      if (!snap) {
+        if (regions) {
+          const next = direction === "undo" ? regionHistory.undo(regions) : regionHistory.redo(regions);
+          if (next) setRegions(next);
+        }
+        return;
+      }
+      try {
+        const blob = await fetch(src, { cache: "no-store" }).then((r) => r.blob());
+        other.current.push({ regions: currentRegions, blob });
+        const result = await savePageImage(job.job_id, viewer.pageIndex, snap.blob);
+        setRegions(snap.regions);
+        setPreviewOverrides((prev) => ({ ...prev, [viewer.pageIndex]: result.preview_url }));
+        setViewer({ ...viewer, src: result.preview_url });
+      } catch (err) {
+        stack.current.push(snap);
+        setActionError(err instanceof Error ? err.message : "Undo failed");
+      }
+    },
+    [viewer, regions, job.job_id, regionHistory],
+  );
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (!viewer || editing) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const inField = tag === "TEXTAREA" || tag === "INPUT";
+      const meta = e.ctrlKey || e.metaKey;
+
       if (e.key === "Escape") setViewer(null);
-      if ((e.key === "Delete" || e.key === "Backspace") && activeRegion != null && regions?.length) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === "TEXTAREA" || tag === "INPUT") return;
+
+      if (meta && (e.key.toLowerCase() === "z" || e.key.toLowerCase() === "y")) {
         e.preventDefault();
+        const redoPage = e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey);
+        void restorePage(redoPage ? "redo" : "undo");
+        return;
+      }
+
+      if ((e.key === "Delete" || e.key === "Backspace") && activeRegion != null && regions?.length) {
+        if (inField) return;
+        e.preventDefault();
+        regionHistory.push(structuredClone(regions));
         const next = regions.filter((_, i) => i !== activeRegion);
         setRegions(next);
         setActiveRegion(next.length ? Math.min(activeRegion, next.length - 1) : null);
@@ -139,10 +276,10 @@ export function JobProgress({ job, onReset }: Props) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [viewer, job.pages, editing, activeRegion, regions, previewOverrides]);
+  }, [viewer, job.pages, job.job_id, editing, activeRegion, regions, previewOverrides, restorePage]);
 
   return (
-    <section className="rise soft-panel space-y-6 rounded-3xl p-5 sm:p-6">
+    <section className="soft-panel space-y-6 rounded-3xl p-5 sm:p-6">
       <div className="sticky top-3 z-20 flex flex-wrap items-end justify-between gap-3 rounded-2xl bg-[var(--paper)]/90 p-3 backdrop-blur">
         <div>
           <div className="flex items-center gap-3">
@@ -289,14 +426,14 @@ export function JobProgress({ job, onReset }: Props) {
               <button
                 type="button"
                 disabled={!canOpen}
-                onClick={() =>
-                  imageSrc &&
+                onClick={() => {
+                  if (!imageSrc) return;
                   setViewer({
                     src: imageSrc,
                     title: `${page.filename} · ${page.status}`,
                     pageIndex: page.index,
-                  })
-                }
+                  });
+                }}
                 className="relative block aspect-[3/4] w-full bg-[var(--paper-deep)] text-left"
               >
                 {imageSrc ? (
@@ -346,20 +483,21 @@ export function JobProgress({ job, onReset }: Props) {
 
       <Toast message={actionError} onClose={() => setActionError(null)} />
 
-      {viewer && (
+      {viewer && !editing && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
           onClick={() => setViewer(null)}
           role="presentation"
         >
           <div
+            ref={viewerDialogRef}
             className="lightbox-shell grid max-h-[92vh] w-full max-w-5xl gap-4 overflow-auto rounded-2xl bg-[var(--paper)] p-3 shadow-2xl lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.9fr)]"
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
           >
-            <div>
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+            <div ref={viewerImageRef} className="flex max-h-[80vh] min-h-0 flex-col overflow-hidden">
+              <div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center justify-between gap-3 bg-[var(--paper)] pb-2">
                 <p className="truncate text-sm font-medium">{viewer.title}</p>
                 <div className="flex flex-wrap gap-2">
                   {job.pages[viewer.pageIndex]?.original_url &&
@@ -367,12 +505,69 @@ export function JobProgress({ job, onReset }: Props) {
                       <button
                         type="button"
                         className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
-                        onClick={() => setCompare((v) => !v)}
+                        onClick={() =>
+                          setCompareMode((m) =>
+                            m === "off" ? "sideBySide" : m === "sideBySide" ? "slider" : "off",
+                          )
+                        }
                       >
-                        {compare ? "Single" : "Compare"}
+                        {compareMode === "off"
+                          ? "Compare"
+                          : compareMode === "sideBySide"
+                            ? "Slider"
+                            : "Single"}
                       </button>
                     )}
                   <ZoomControls zoom={zoom} onChange={setZoom} />
+                  {regions && regions.length > 0 && compareMode === "off" && (
+                    <button
+                      type="button"
+                      className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                      onClick={() => setShowRegionBoxes((v) => !v)}
+                    >
+                      {showRegionBoxes ? "Hide boxes" : "Show boxes"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                    onClick={() => void restorePage("undo")}
+                  >
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
+                    onClick={() => void restorePage("redo")}
+                  >
+                    Redo
+                  </button>
+                  {activeRegion != null && regions?.[activeRegion] && (
+                    <label className="flex items-center gap-1 rounded-lg border border-[var(--line)] bg-white/80 px-2 py-1 text-xs">
+                      Font
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        className="w-12 rounded border border-[var(--line)] bg-white px-1 py-0.5 text-center tabular-nums"
+                        value={fontDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value.replace(/[^\d]/g, "");
+                          setFontDraft(raw);
+                          const value = Number(raw);
+                          if (!raw || value < 8 || value > 96) return;
+                          setRegions(
+                            regions.map((region, i) =>
+                              i === activeRegion ? { ...region, font_size: value } : region,
+                            ),
+                          );
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                        }}
+                      />
+                      px
+                    </label>
+                  )}
                   <button
                     type="button"
                     onClick={() => setEditing(true)}
@@ -389,15 +584,18 @@ export function JobProgress({ job, onReset }: Props) {
                   </button>
                 </div>
               </div>
-              {compare &&
+              <div ref={imageStageRef} className="min-h-0 flex-1 overflow-auto">
+              {compareMode !== "off" &&
               job.pages[viewer.pageIndex]?.original_url &&
               (previewOverrides[viewer.pageIndex] || job.pages[viewer.pageIndex]?.preview_url) ? (
-                <CompareSlider
+                <PageCompare
+                  mode={compareMode === "slider" ? "slider" : "sideBySide"}
                   beforeSrc={job.pages[viewer.pageIndex].original_url!}
                   afterSrc={
                     previewOverrides[viewer.pageIndex] || job.pages[viewer.pageIndex].preview_url!
                   }
                   alt={viewer.title}
+                  zoom={zoom}
                 />
               ) : regions && regions.length > 0 ? (
                 <RegionOverlay
@@ -405,8 +603,10 @@ export function JobProgress({ job, onReset }: Props) {
                   regions={regions}
                   activeIndex={activeRegion}
                   zoom={zoom}
+                  showBoxes={showRegionBoxes}
                   alt={viewer.title}
                   onSelect={setActiveRegion}
+                  onDragStart={(snap) => regionHistory.push(structuredClone(snap))}
                   onChange={setRegions}
                 />
               ) : (
@@ -415,16 +615,18 @@ export function JobProgress({ job, onReset }: Props) {
                   <img
                     src={viewer.src}
                     alt={viewer.title}
-                    className="max-h-[80vh] w-auto max-w-full rounded-lg origin-top transition-transform"
-                    style={{ transform: `scale(${zoom})` }}
+                    className="block rounded-lg"
+                    style={{ width: `${Math.round(zoom * 100)}%`, maxWidth: "none", height: "auto" }}
                   />
                 </div>
               )}
+              </div>
             </div>
             <div className="space-y-3 rounded-xl border border-[var(--line)] bg-white/70 p-3">
               <div className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--paper-deep)]/40 px-3 py-2 text-xs text-black/60">
-                Use <span className="font-semibold text-black/80">Edit image</span> for paint
-                touch-ups. Translation boxes stay on the page so you can see where text will sit.
+                Use <span className="font-semibold text-black/80">Hide boxes</span> to view the page clean.
+                Select a box to set its font size · Ctrl+Z / Ctrl+Y undo image saves and box moves ·{" "}
+                <span className="font-semibold text-black/80">Edit image</span> for brush, pick color, and text.
               </div>
               {regionsLoading ? (
                 <p className="text-sm text-black/50">Loading…</p>
@@ -451,15 +653,31 @@ export function JobProgress({ job, onReset }: Props) {
                     activeIndex={activeRegion}
                     onActiveIndexChange={setActiveRegion}
                     onChange={setRegions}
+                    onHistoryPush={() => {
+                      if (regions) regionHistory.push(structuredClone(regions));
+                    }}
                     onSave={async (next, options) => {
-                      const result = await savePageRegions(job.job_id, viewer.pageIndex, next, options);
+                      try {
+                        const blob = await fetch(viewer.src, { cache: "no-store" }).then((r) => r.blob());
+                        pageUndo.current.push({ regions: structuredClone(regions), blob });
+                        pageRedo.current = [];
+                      } catch (err) {
+                        setActionError(
+                          err instanceof Error
+                            ? `Could not snapshot page for undo: ${err.message}`
+                            : "Could not snapshot page for undo",
+                        );
+                      }
+                      const result = await savePageRegions(job.job_id, viewer.pageIndex, next, {
+                        rebuildFromOriginal: options?.rebuildFromOriginal,
+                      });
                       setRegions(next);
                       setPreviewOverrides((prev) => ({
                         ...prev,
                         [viewer.pageIndex]: result.preview_url,
                       }));
                       setViewer({ ...viewer, src: result.preview_url });
-                      setCompare(false);
+                      setCompareMode("off");
                     }}
                   />
                 </>
@@ -475,7 +693,9 @@ export function JobProgress({ job, onReset }: Props) {
         </div>
       )}
 
-      {editing && viewer && (
+      {editing &&
+        viewer &&
+        createPortal(
         <PageImageEditor
           jobId={job.job_id}
           pageIndex={viewer.pageIndex}
@@ -486,9 +706,22 @@ export function JobProgress({ job, onReset }: Props) {
             setPreviewOverrides((prev) => ({ ...prev, [viewer.pageIndex]: previewUrl }));
             setViewer({ ...viewer, src: previewUrl });
             setEditing(false);
-            setCompare(false);
+            setCompareMode("off");
           }}
-        />
+          onBeforeSave={async () => {
+            try {
+              const blob = await fetch(viewer.src, { cache: "no-store" }).then((r) => r.blob());
+              pageUndo.current.push({
+                regions: regions ? structuredClone(regions) : [],
+                blob,
+              });
+              pageRedo.current = [];
+            } catch {
+              // ignore
+            }
+          }}
+        />,
+        document.body,
       )}
     </section>
   );
