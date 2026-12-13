@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { UploadPanel, UploadOptions } from "@/components/UploadPanel";
 import { AppNav } from "@/components/AppNav";
