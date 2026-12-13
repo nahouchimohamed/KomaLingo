@@ -4,6 +4,7 @@ export type RegionStatus = {
   bbox: number[];
   confidence: number;
   language: string;
+  font_size?: number | null;
 };
 
 export type PageStatus = {
@@ -59,6 +60,23 @@ export type PageRegions = {
   regions: RegionStatus[];
 };
 
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  const text = await res.text();
+  try {
+    const parsed = JSON.parse(text) as { detail?: unknown };
+    if (typeof parsed.detail === "string" && parsed.detail.trim()) return parsed.detail;
+    if (Array.isArray(parsed.detail)) {
+      return parsed.detail
+        .map((item) => (typeof item === "object" && item && "msg" in item ? String((item as { msg: unknown }).msg) : String(item)))
+        .filter(Boolean)
+        .join("; ");
+    }
+  } catch {
+    // not JSON
+  }
+  return text.trim() || fallback;
+}
+
 export async function createChapter(form: FormData): Promise<{
   job_id: string;
   total_pages: number;
@@ -69,8 +87,7 @@ export async function createChapter(form: FormData): Promise<{
     body: form,
   });
   if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(detail || "Upload failed");
+    throw new Error(await readApiError(res, "Upload failed"));
   }
   return res.json();
 }

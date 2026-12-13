@@ -74,6 +74,9 @@ export default function HomePage() {
       } catch {
         // ignore
       }
+    } catch (err) {
+      // Let UploadPanel surface the message; rethrow so its catch runs.
+      throw err instanceof Error ? err : new Error("Upload failed");
     } finally {
       setBusy(false);
     }

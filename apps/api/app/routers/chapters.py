@@ -22,9 +22,12 @@ from app.services.limits import assert_page_count, assert_upload_size
 from app.services.rate_limit import enforce_upload_rate
 from app.services.queue import enqueue_chapter_job
 from app.services.storage import (
+    InvalidChapterArchive,
     ensure_clean_dir,
     extract_chapter_archive,
     list_page_images,
+    looks_like_rar,
+    looks_like_zip,
     save_uploaded_images,
 )
 
@@ -65,10 +68,30 @@ async def create_chapter(
         data = await upload.read()
         total_bytes += len(data)
         suffix = Path(filename).suffix.lower()
-        if suffix in ARCHIVE_EXTS:
+        treat_as_archive = suffix in ARCHIVE_EXTS or (suffix == ".cbr")
+        if treat_as_archive:
+            if looks_like_rar(data) or suffix == ".cbr":
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{filename} is a RAR/CBR archive. KomaLingo only accepts ZIP/CBZ "
+                        "or page images (JPG/PNG/WebP)."
+                    ),
+                )
+            if suffix in ARCHIVE_EXTS and not looks_like_zip(data):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{filename} is not a valid ZIP/CBZ (file may be corrupt or misnamed). "
+                        "Re-export as ZIP/CBZ or upload page images."
+                    ),
+                )
             archive_path = upload_dir / filename
             archive_path.write_bytes(data)
-            saved_pages.extend(extract_chapter_archive(archive_path, upload_dir / "pages"))
+            try:
+                saved_pages.extend(extract_chapter_archive(archive_path, upload_dir / "pages"))
+            except InvalidChapterArchive as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         else:
             image_buffer.append((filename, data))
 
